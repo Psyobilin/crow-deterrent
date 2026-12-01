@@ -49,6 +49,31 @@ const char* ntpServer      = "pool.ntp.org";
 const long  gmtOffset      = 3600;
 const int   daylightOffset = 3600;
 
+// ── WLAN-Wiederverbindung ─────────────────────────────────
+const unsigned long WIFI_RETRY_INTERVAL = 30000UL; // alle 30 s neu versuchen
+unsigned long lastWifiRetry = 0;
+bool netServicesStarted = false;
+
+void startNetServices() {
+  MDNS.begin(deviceName);
+  configTime(gmtOffset, daylightOffset, ntpServer);
+  netServicesStarted = true;
+}
+
+void wifiWatchdog(unsigned long now) {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!netServicesStarted) startNetServices(); // war beim Boot offline
+    return;
+  }
+  if (now - lastWifiRetry >= WIFI_RETRY_INTERVAL) {
+    lastWifiRetry = now;
+    Serial.println("WLAN getrennt – verbinde neu...");
+    WiFi.mode(WIFI_STA);
+    WiFi.setHostname(deviceName);
+    WiFi.begin(); // gespeicherte Zugangsdaten aus dem NVS
+  }
+}
+
 String getTime() {
   struct tm timeinfo;
   if (!getLocalTime(&timeinfo)) return "Keine Zeit";
@@ -585,6 +610,7 @@ void handleSoundCount() {
 
 // ── Setup ─────────────────────────────────────────────────
 void setup() {
+  setCpuFrequencyMhz(80); // spart Strom; WLAN und USB brauchen mindestens 80 MHz
   Serial.begin(115200);
   pinMode(PIR_PIN, INPUT);
 
@@ -603,8 +629,7 @@ void setup() {
   wm.setConfigPortalTimeout(180);
   if (wm.autoConnect(deviceName)) {
     Serial.println("Verbunden! IP: " + WiFi.localIP().toString());
-    MDNS.begin(deviceName);
-    configTime(gmtOffset, daylightOffset, ntpServer);
+    startNetServices();
   } else {
     Serial.println("Kein WLAN – läuft im Offline-Modus.");
   }
@@ -638,6 +663,7 @@ void loop() {
   server.handleClient();
   otaTick();
   unsigned long now = millis();
+  wifiWatchdog(now);
 
   int today = getDay();
   if (today != lastAlarmDay && lastAlarmDay != -1) {
